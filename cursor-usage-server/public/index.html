@@ -30,7 +30,7 @@
     p.sub { color: var(--muted); font-size: 13px; margin: 0 0 24px; }
     #cards {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
       gap: 14px;
       max-width: 100%;
     }
@@ -58,18 +58,192 @@
       font-weight: 600;
       margin-top: 8px;
     }
+    .reset-countdown {
+      color: var(--warn);
+      font-weight: 600;
+    }
     .over-pace {
       border-color: var(--warn);
       box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 35%, transparent);
     }
+    .card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .hide-label, .show-hidden {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--muted);
+      font-size: 12px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .hide-label { white-space: nowrap; }
+    .show-hidden { margin: 0 0 16px; }
+    .card.is-hidden { opacity: 0.55; }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      margin: 0 0 16px;
+    }
+    .btn {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--accent); }
+    .btn:disabled { opacity: 0.6; cursor: default; }
+    .notify-status { color: var(--muted); font-size: 12px; }
   </style>
 </head>
 <body>
   <h1>Cursor Usage</h1>
-  <p class="sub">Tự refresh mỗi 5 giây</p>
+  <p class="sub">Tự refresh mỗi 5 giây. Account ẩn vẫn được cập nhật, chỉ không hiện ở đây.</p>
+  <div class="toolbar">
+    <button id="testNotify" class="btn" type="button">Test notify Codex</button>
+    <span id="notifyStatus" class="notify-status"></span>
+  </div>
+  <label id="showHiddenWrap" class="show-hidden" hidden>
+    <input id="showHidden" type="checkbox">
+    Hiện account đã ẩn (<span id="hiddenCount">0</span>)
+  </label>
   <div id="cards"></div>
 
   <script>
+    const HIDDEN_STORAGE_KEY = "hiddenUsageKeys";
+    let lastData = {};
+    let showHidden = false;
+
+    function hiddenKeys() {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(HIDDEN_STORAGE_KEY) || "[]");
+        return new Set(Array.isArray(parsed) ? parsed : []);
+      } catch {
+        return new Set();
+      }
+    }
+
+    function saveHiddenKeys(keys) {
+      localStorage.setItem(HIDDEN_STORAGE_KEY, JSON.stringify([...keys]));
+    }
+
+    function esc(value) {
+      return String(value)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function formatTimeUntilReset(resetIso) {
+      if (!resetIso) return { text: "--", isDue: false };
+      const resetTime = new Date(resetIso).getTime();
+      if (Number.isNaN(resetTime)) return { text: "--", isDue: false };
+
+      const diffMs = resetTime - Date.now();
+      if (diffMs <= 0) return { text: "Đã reset", isDue: true };
+      if (diffMs < 60000) {
+        return { text: `${Math.ceil(diffMs / 1000)}s`, isDue: false };
+      }
+
+      const totalMinutes = Math.floor(diffMs / 60000);
+      const days = Math.floor(totalMinutes / 1440);
+      const hours = Math.floor((totalMinutes % 1440) / 60);
+      const minutes = totalMinutes % 60;
+
+      const parts = [];
+      if (days > 0) parts.push(`${days}d`);
+      if (hours > 0) parts.push(`${hours}h`);
+      if (minutes > 0) parts.push(`${minutes}m`);
+      return { text: parts.join(" ") || "0m", isDue: false };
+    }
+
+    function renderCodexCard(user, d, isHidden) {
+      const label = d.provider ? `${d.provider.toUpperCase()} · ${d.user || user}` : user;
+      const resetDateTime = d.reset ? new Date(d.reset).toLocaleString("vi-VN") : "--";
+      const updatedAt = d.updatedAt ? new Date(d.updatedAt).toLocaleString("vi-VN") : "--";
+      const countdown = formatTimeUntilReset(d.reset);
+      const remainingPercent = d.remainingPercent != null ? d.remainingPercent : "--";
+      const planLabel = d.membershipType ? `Plan ${esc(d.membershipType)}` : "Plan --";
+      const yesterdayUsage = d.yesterdayUsagePercent != null ? d.yesterdayUsagePercent : "--";
+      const todayUsage = d.todayUsagePercent != null ? d.todayUsagePercent : "--";
+
+      return `
+        <div class="card${isHidden ? " is-hidden" : ""}">
+          <div class="card-top">
+            <div class="user">${esc(label)}</div>
+            <label class="hide-label">
+              <input class="hide-account" type="checkbox" data-key="${esc(user)}"${isHidden ? " checked" : ""}>
+              Ẩn
+            </label>
+          </div>
+          <div class="percent">${d.percent ?? "--"}%</div>
+          <div class="muted">${planLabel} · Còn ${remainingPercent}%</div>
+          <div class="medium">Reset sau: ${
+            countdown.isDue
+              ? '<span class="muted">Đã reset (chờ cập nhật)</span>'
+              : `<span class="reset-countdown">${esc(countdown.text)}</span>`
+          }</div>
+          <div class="muted">Reset lúc: ${resetDateTime}</div>
+          <div class="muted small">Tổng % hôm qua đã dùng: ${yesterdayUsage}%</div>
+          <div class="muted small">Hiện tại % hôm nay đã dùng: ${todayUsage}%</div>
+          <div class="muted small">Cập nhật: ${updatedAt}</div>
+          <br/>
+          <a href="https://chatgpt.com/codex/settings/usage" target="_blank">Xem chi tiết</a>
+        </div>
+      `;
+    }
+
+    function renderCursorCard(user, d, isHidden) {
+      const reset = Number.isFinite(Date.parse(d.reset)) ? new Date(d.reset).toLocaleString("vi-VN") : "--";
+      const updatedAt = d.updatedAt ? new Date(d.updatedAt).toLocaleString("vi-VN") : "--";
+      const cycleStart = d.cycleStart
+        ? new Date(d.cycleStart).toLocaleDateString("vi-VN")
+        : "--";
+      const currentAvg = d.currentAvgPercent != null ? d.currentAvgPercent : "--";
+      const allowedAvg = d.allowedAvgPercent != null ? d.allowedAvgPercent : "--";
+      const allowedNow = d.allowedPercentNow != null ? d.allowedPercentNow : "--";
+      const yesterdayUsage = d.yesterdayUsagePercent != null ? d.yesterdayUsagePercent : "--";
+      const todayUsage = d.todayUsagePercent != null ? d.todayUsagePercent : "--";
+      const overPace = d.isOverPace === true;
+      const label = d.provider ? `${d.provider.toUpperCase()} · ${d.user || user}` : user;
+      return `
+        <div class="card${overPace ? " over-pace" : ""}${isHidden ? " is-hidden" : ""}">
+          <div class="card-top">
+            <div class="user">${esc(label)}</div>
+            <label class="hide-label">
+              <input class="hide-account" type="checkbox" data-key="${esc(user)}"${isHidden ? " checked" : ""}>
+              Ẩn
+            </label>
+          </div>
+          <div class="percent">${d.percent ?? "--"}%</div>
+          <div class="muted">Auto ${d.autoPercentUsed ?? "--"}% · API ${d.apiPercentUsed ?? "--"}%</div>
+          <div class="muted">Reset: ${reset}</div>
+          <div class="muted small">Chu kỳ: ${cycleStart} → ${reset}</div>
+          <div class="medium">TB hiện tại: ${currentAvg}%/ngày </div>
+          <div class="medium">Ngân sách đề xuất: ${allowedAvg}%/ngày</div>
+          <div class="muted small">Tổng % hôm qua đã dùng: ${yesterdayUsage}%</div>
+          <div class="muted small">Hiện tại % hôm nay đã dùng: ${todayUsage}%</div>
+          <div class="muted small">Còn ${d.remainingPercent ?? "--"}% · ${d.remainingDays ?? "--"} ngày tới reset</div>
+          ${d.allowedAvgPercent != null ? `<div class="muted small">Ngân sách giữ thêm ${d.resetBufferDays} ngày quota dự phòng.</div>` : ""}
+          ${d.cycleEnd && Date.parse(d.cycleEnd) <= Date.now() ? '<div class="muted small">Đã tới mốc reset, chờ cập nhật chu kỳ mới.</div>' : ""}
+          <div class="muted small">Mức cho phép đến nay: ${allowedNow}%</div>
+          ${overPace ? '<div class="alert">⚠ Đã vượt mức lũy kế để giữ dự phòng. Hãy dùng theo ngân sách đề xuất từ bây giờ.</div>' : ""}
+          <div class="muted small">Cập nhật: ${updatedAt}</div>
+          <br/>
+          <a href="https://cursor.com/dashboard/spending" target="_blank">Xem chi tiết</a>
+        </div>
+      `;
+    }
+
     async function load() {
       try {
         const res = await fetch("/api/usages");
@@ -82,54 +256,82 @@
     }
 
     function render(data) {
+      lastData = data;
       const container = document.getElementById("cards");
-      const users = Object.keys(data).sort((a, b) => {
-        const remainA = data[a].remainingPercent ?? -1;
-        const remainB = data[b].remainingPercent ?? -1;
-        return remainB - remainA;
-      });
+      const hidden = hiddenKeys();
+      const hiddenCount = Object.keys(data).filter((key) => hidden.has(key)).length;
+      const showHiddenWrap = document.getElementById("showHiddenWrap");
+      const showHiddenInput = document.getElementById("showHidden");
+      document.getElementById("hiddenCount").textContent = String(hiddenCount);
+      if (hiddenCount === 0) showHidden = false;
+      showHiddenWrap.hidden = hiddenCount === 0;
+      showHiddenInput.checked = showHidden;
+
+      const users = Object.keys(data)
+        .filter((key) => showHidden || !hidden.has(key))
+        .sort((a, b) => {
+          const remainA = data[a].remainingPercent ?? -1;
+          const remainB = data[b].remainingPercent ?? -1;
+          return remainB - remainA;
+        });
+
+      if (Object.keys(data).length === 0) {
+        container.innerHTML = '<p class="empty">Chưa có data. Đợi extension fetch lần đầu (hoặc bấm "Fetch now" trong popup).</p>';
+        return;
+      }
 
       if (users.length === 0) {
-        container.innerHTML = '<p class="empty">Chưa có data. Đợi extension fetch lần đầu (hoặc bấm "Fetch now" trong popup).</p>';
+        container.innerHTML = '<p class="empty">Mọi account đang ẩn. Bật "Hiện account đã ẩn" để bỏ ẩn.</p>';
         return;
       }
 
       container.innerHTML = users
         .map((user) => {
           const d = data[user];
-          const reset = d.reset ? new Date(d.reset).toLocaleDateString("vi-VN") : "--";
-          const updatedAt = d.updatedAt ? new Date(d.updatedAt).toLocaleString("vi-VN") : "--";
-          const cycleStart = d.cycleStart
-            ? new Date(d.cycleStart).toLocaleDateString("vi-VN")
-            : "--";
-          const currentAvg = d.currentAvgPercent != null ? d.currentAvgPercent : "--";
-          const allowedAvg = d.allowedAvgPercent != null ? d.allowedAvgPercent : "--";
-          const allowedNow = d.allowedPercentNow != null ? d.allowedPercentNow : "--";
-          const yesterdayUsage = d.yesterdayUsagePercent != null ? d.yesterdayUsagePercent : "--";
-          const todayUsage = d.todayUsagePercent != null ? d.todayUsagePercent : "--";
-          const overPace = d.isOverPace === true;
-          return `
-            <div class="card${overPace ? " over-pace" : ""}">
-              <div class="user">${d.provider ? `${d.provider.toUpperCase()} · ${d.user || user}` : user}</div>
-              <div class="percent">${d.percent ?? "--"}%</div>
-              <div class="muted">Auto ${d.autoPercentUsed ?? "--"}% · API ${d.apiPercentUsed ?? "--"}%</div>
-              <div class="muted">Reset: ${reset}</div>
-              <div class="muted small">Chu kỳ: ${cycleStart} → ${reset}</div>
-              <div class="medium">TB hiện tại: ${currentAvg}%/ngày </div>
-              <div class="medium">Cho phép: ${allowedAvg}%/ngày </div>
-              <div class="muted small">Tổng % hôm qua đã dùng: ${yesterdayUsage}%</div>
-              <div class="muted small">Hiện tại % hôm nay đã dùng: ${todayUsage}%</div>
-              <div class="muted small">(còn ${d.remainingPercent ?? "--"}% · <span class="alert">${d.remainingDays ?? "--"}</span> ngày, đệm ${d.resetBufferDays ?? 10} ngày)</div>
-              <div class="muted small">Mức cho phép đến nay: ${allowedNow}%</div>
-              ${overPace ? '<div class="alert">⚠ Đang dùng nhanh hơn mức cho phép</div>' : ""}
-              <div class="muted small">Cập nhật: ${updatedAt}</div>
-              <br/>
-              <a href="https://cursor.com/dashboard/spending" target="_blank">Xem chi tiết</a>
-            </div>
-          `;
+          const isHidden = hidden.has(user);
+          return d.provider === "codex"
+            ? renderCodexCard(user, d, isHidden)
+            : renderCursorCard(user, d, isHidden);
         })
         .join("");
     }
+
+    document.getElementById("cards").addEventListener("change", (event) => {
+      const input = event.target;
+      if (!input.classList?.contains("hide-account")) return;
+      const hidden = hiddenKeys();
+      if (input.checked) hidden.add(input.dataset.key);
+      else hidden.delete(input.dataset.key);
+      saveHiddenKeys(hidden);
+      render(lastData);
+    });
+
+    document.getElementById("showHidden").addEventListener("change", (event) => {
+      showHidden = event.target.checked;
+      render(lastData);
+    });
+
+    document.getElementById("testNotify").addEventListener("click", async (event) => {
+      const btn = event.target;
+      const statusEl = document.getElementById("notifyStatus");
+      btn.disabled = true;
+      statusEl.textContent = "Đang gửi thông báo...";
+      try {
+        const res = await fetch("/api/notify/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ user: "hungfire@gmail.com" }),
+        });
+        const result = await res.json();
+        statusEl.textContent = result.ok
+          ? "Đã gửi notify hệ thống kèm âm thanh"
+          : `Lỗi: ${result.error || res.status}`;
+      } catch (err) {
+        statusEl.textContent = `Lỗi: ${err.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    });
 
     load();
     setInterval(load, 5000);
